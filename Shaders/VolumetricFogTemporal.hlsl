@@ -46,6 +46,8 @@ TemporalOutput VolumetricFogTemporalResolve(float2 uv, float2 positionCS)
     {
         float historyDepth = SAMPLE_TEXTURE2D_X_LOD(_VFDepthHistory, sampler_LinearClamp, prevUV, 0.0).r;
         float4 history = SAMPLE_TEXTURE2D_X_LOD(_VFFogHistory, sampler_LinearClamp, prevUV, 0.0);
+        bool historyFinite = IsFinite(history.r) && IsFinite(history.g) && IsFinite(history.b) && IsFinite(history.a) && IsFinite(historyDepth);
+        history = historyFinite ? history : current;
 
         int2 maxPixel = int2(_BlitTexture_TexelSize.zw) - 1;
         float4 boxMin = current;
@@ -70,6 +72,8 @@ TemporalOutput VolumetricFogTemporalResolve(float2 uv, float2 positionCS)
         resolved = lerp(current, history, VF_TEMPORAL_FEEDBACK * depthWeight);
     }
 
+    bool resolvedFinite = IsFinite(resolved.r) && IsFinite(resolved.g) && IsFinite(resolved.b) && IsFinite(resolved.a);
+    resolved = resolvedFinite ? float4(clamp(resolved.rgb, 0.0, 65504.0), saturate(resolved.a)) : float4(0.0, 0.0, 0.0, 1.0);
     TemporalOutput output;
     output.resolved = resolved;
     output.resolvedCopy = resolved;

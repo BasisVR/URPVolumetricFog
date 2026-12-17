@@ -181,8 +181,8 @@ float4 VolumetricFog(float2 uv, float2 positionCS)
     bool sampleMainLight = false;
 #if !_MAIN_LIGHT_CONTRIBUTION_DISABLED
     Light mainLight = GetMainLight();
-    real phaseMainLight = CornetteShanksPhaseFunction(_MainLightAnisotropy, dot(rdPhase, mainLight.direction));
-    mainLightConst = (mainLight.color * _Tint) * (phaseMainLight * _MainLightScattering);
+    float phaseMainLight = VFPhase(_MainLightAnisotropy, dot(rdPhase, mainLight.direction));
+    mainLightConst = VFFiniteColor((mainLight.color * _Tint) * (phaseMainLight * _MainLightScattering));
     // When the main light can't contribute (black sun, zero scattering/tint), its per-step shadow sample is wasted work.
     sampleMainLight = any(mainLightConst > 0.0);
 #endif
@@ -263,7 +263,7 @@ float4 VolumetricFog(float2 uv, float2 positionCS)
         ds *= growth;
     }
 
-    return float4(volumetricFogColor, transmittance);
+    return VFFiniteFog(float4(volumetricFogColor, transmittance));
 }
 
 #endif

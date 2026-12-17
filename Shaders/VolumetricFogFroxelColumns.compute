@@ -140,8 +140,8 @@ void CSFroxelColumn(uint3 id : SV_DispatchThreadID)
     if (_VFFroxelColumnParams.y > 0.5)
     {
         Light mainLight = GetMainLight();
-        real phase = CornetteShanksPhaseFunction(_MainLightAnisotropy, dot(normalize(dir), mainLight.direction));
-        sunConst = (mainLight.color * _Tint) * (phase * _MainLightScattering);
+        float phase = VFPhase(_MainLightAnisotropy, dot(normalize(dir), mainLight.direction));
+        sunConst = VFFiniteColor((mainLight.color * _Tint) * (phase * _MainLightScattering));
     }
 
     _VFFroxelColumn[id.xy] = float4(dir, maxDepth);
@@ -177,8 +177,8 @@ void CSFroxelIntegrate(uint3 id : SV_DispatchThreadID)
         {
             float4 lighting = _VFFroxelLightingSource[uint3(id.xy, z)];
             float ds = (depthEnd - depthStart) * lengthPerDepth;
-            scatter += lighting.rgb * (transmittance * ds);
-            transmittance *= exp(-max(lighting.a, 0.0) * ds);
+            scatter += VFFiniteColor(lighting.rgb) * (transmittance * ds);
+            transmittance *= exp(-(IsFinite(lighting.a) ? max(lighting.a, 0.0) : 0.0) * ds);
         }
 
         _VFFroxelIntegrated[uint3(id.xy, z)] = float4(scatter, transmittance);

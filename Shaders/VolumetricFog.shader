@@ -147,7 +147,9 @@ Shader "Hidden/VolumetricFog"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                return DepthAwareUpsample(input.texcoord, _BlitTexture);
+                float4 fog = DepthAwareUpsample(input.texcoord, _BlitTexture);
+                bool ok = IsFinite(fog.r) && IsFinite(fog.g) && IsFinite(fog.b) && IsFinite(fog.a);
+                return ok ? float4(clamp(fog.rgb, 0.0, 65504.0), saturate(fog.a)) : float4(0.0, 0.0, 0.0, 1.0);
             }
 
             ENDHLSL
@@ -174,7 +176,9 @@ Shader "Hidden/VolumetricFog"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                return LOAD_TEXTURE2D_X(_BlitTexture, uint2(input.positionCS.xy));
+                float4 fog = LOAD_TEXTURE2D_X(_BlitTexture, uint2(input.positionCS.xy));
+                bool ok = IsFinite(fog.r) && IsFinite(fog.g) && IsFinite(fog.b) && IsFinite(fog.a);
+                return ok ? float4(clamp(fog.rgb, 0.0, 65504.0), saturate(fog.a)) : float4(0.0, 0.0, 0.0, 1.0);
             }
 
             ENDHLSL
@@ -254,7 +258,9 @@ Shader "Hidden/VolumetricFog"
                     viewIndex = 0u;
                 }
 
-                return SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
+                float4 fog = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
+                bool ok = IsFinite(fog.r) && IsFinite(fog.g) && IsFinite(fog.b) && IsFinite(fog.a);
+                return ok ? float4(clamp(fog.rgb, 0.0, 65504.0), saturate(fog.a)) : float4(0.0, 0.0, 0.0, 1.0);
             }
 
             ENDHLSL
@@ -296,7 +302,9 @@ Shader "Hidden/VolumetricFog"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                return DepthAwareUpsample(input.texcoord, _BlitTexture);
+                float4 fog = DepthAwareUpsample(input.texcoord, _BlitTexture);
+                bool ok = IsFinite(fog.r) && IsFinite(fog.g) && IsFinite(fog.b) && IsFinite(fog.a);
+                return ok ? float4(clamp(fog.rgb, 0.0, 65504.0), saturate(fog.a)) : float4(0.0, 0.0, 0.0, 1.0);
             }
 
             ENDHLSL

@@ -63,6 +63,24 @@ float _LTCGIScattering;
 TEXTURE2D(_BlueNoiseTexture);
 float4 _BlueNoiseParams; // xy = 1 / textureSize, zw = per-frame scroll offset
 
+float3 VFFiniteColor(float3 c)
+{
+    return IsFinite(c.r) && IsFinite(c.g) && IsFinite(c.b) ? clamp(c, 0.0, 65504.0) : float3(0.0, 0.0, 0.0);
+}
+
+float4 VFFiniteFog(float4 c)
+{
+    bool ok = IsFinite(c.r) && IsFinite(c.g) && IsFinite(c.b) && IsFinite(c.a);
+    return ok ? float4(clamp(c.rgb, 0.0, 65504.0), saturate(c.a)) : float4(0.0, 0.0, 0.0, 1.0);
+}
+
+float VFPhase(float anisotropy, float cosTheta)
+{
+    float g = anisotropy;
+    float x = max(1.0 + g * g - 2.0 * g * cosTheta, FLT_EPS);
+    return (3.0 / (8.0 * PI)) * (1.0 - g * g) / (2.0 + g * g) * (1.0 + cosTheta * cosTheta) / (x * sqrt(x));
+}
+
 // Gets the fog density at the given world height.
 float GetFogDensity(float posWSy, float invHeightRange)
 {

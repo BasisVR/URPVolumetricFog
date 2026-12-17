@@ -35,7 +35,7 @@ ClusterIterator FroxelClusterInit(float2 screenUV, float viewZ, uint eye)
 {
     ClusterIterator state = (ClusterIterator)0;
 
-    uint2 tileCoord = uint2(saturate(screenUV) * URP_FP_TILE_SCALE);
+    uint2 tileCoord = min(uint2(saturate(screenUV) * URP_FP_TILE_SCALE), uint2(URP_FP_TILE_COUNT_X, URP_FP_TILE_COUNT_Y) - 1);
     uint tileIndex = tileCoord.y * URP_FP_TILE_COUNT_X + tileCoord.x + URP_FP_TILE_COUNT * eye;
     state.tileWordsOffset = tileIndex * URP_FP_WORDS_PER_TILE;
 
@@ -44,7 +44,7 @@ ClusterIterator FroxelClusterInit(float2 screenUV, float viewZ, uint eye)
     uint zBinStride = (2 + URP_FP_WORDS_PER_TILE);
     uint zBinOffset = min(zBinIndex, zBinLastIndex) * zBinStride;
     state.zBinWordsOffset = zBinOffset + 2;
-    uint header = Select4(asuint(urp_ZBins[zBinOffset / 4]), zBinOffset % 4);
+    uint header = LoadZBin(zBinOffset);
 
 #if MAX_LIGHTS_PER_TILE > 32 || CLUSTER_HAS_REFLECTION_PROBES
     state.entityIndexNextMax = header;
@@ -54,9 +54,9 @@ ClusterIterator FroxelClusterInit(float2 screenUV, float viewZ, uint eye)
     if (URP_FP_WORDS_PER_TILE > 0)
     {
         state.tileMask =
-            Select4(asuint(urp_Tiles[tileWordIndex / 4]), tileWordIndex % 4) &
-            Select4(asuint(urp_ZBins[zBinWordIndex / 4]), zBinWordIndex % 4) &
-            (0xFFFFFFFFu << (header & 0x1F)) & (0xFFFFFFFFu >> (31 - (header >> 16)));
+            LoadTileWord(tileWordIndex) &
+            LoadZBin(zBinWordIndex) &
+            (0xFFFFFFFFu << (header & 0x1F)) & ~(0xFFFFFFFEu << (header >> 16));
     }
 #endif
     return state;
@@ -67,8 +67,8 @@ real3 FroxelAdditionalLight(uint lightIndex, float3 posWS, float3 rd, float dens
 {
     Light light = GetAdditionalPerObjectLight((int)lightIndex, posWS);
     real shadow = AdditionalLightRealtimeShadow((int)lightIndex, posWS, light.direction);
-    real phase = CornetteShanksPhaseFunction(_VFAdditionalAnisotropy, dot(rd, light.direction));
-    return light.color * (light.distanceAttenuation * shadow * phase * (_VFAdditionalScattering * _VFAdditionalLightMultipliers[lightIndex].x * density));
+    float phase = VFPhase(_VFAdditionalAnisotropy, dot(rd, light.direction));
+    return VFFiniteColor(light.color * (light.distanceAttenuation * shadow * phase * (_VFAdditionalScattering * _VFAdditionalLightMultipliers[lightIndex].x * density)));
 }
 
 real3 FroxelAdditionalLights(float3 posWS, float3 rd, float density, float2 froxelUV, float viewZ, uint viewIndex)
@@ -152,7 +152,7 @@ void CSFroxelLight(uint3 id : SV_DispatchThreadID)
         if (prevClip.w > _VFFroxelParams.x && all(prevUV >= 0.0) && all(prevUV <= 1.0))
         {
             history = SAMPLE_TEXTURE3D_LOD(_VFFroxelLightingHistory, sampler_LinearClamp, FroxelUVW(prevUV, prevClip.w, viewIndex), 0.0);
-            historyValid = history.a >= 0.0;
+            historyValid = history.a >= 0.0 && IsFinite(history.a) && IsFinite(history.r) && IsFinite(history.g) && IsFinite(history.b);
         }
     }
 
@@ -204,6 +204,7 @@ void CSFroxelLight(uint3 id : SV_DispatchThreadID)
             additionalColor = FroxelAdditionalLights(posWS, normalize(column.xyz), density, centerUVW.xy, sampleDepth, viewIndex);
 
         result = float4(apvColor + SampleWorldRadiance(posWS) * density + mainLightColor + additionalColor + external.rgb * (density * _VFExternalVolumeParams1.w), _Absortion * density);
+        result = IsFinite(result.a) ? float4(VFFiniteColor(result.rgb), clamp(result.a, 0.0, 65504.0)) : float4(0.0, 0.0, 0.0, 0.0);
     }
 
     UNITY_BRANCH

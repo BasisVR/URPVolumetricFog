@@ -246,8 +246,26 @@ Shader "Hidden/VolumetricFog"
                 float2 fogUV = input.texcoord;
                 uint viewIndex = unity_StereoEyeIndex;
 
+                bool mirror = IsMirrorDepth();
+                float glassDepth = 0.0;
                 UNITY_BRANCH
-                if (_VFFroxelShared > 0.5)
+                if (mirror)
+                {
+#if !UNITY_REVERSED_Z
+                    rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+#endif
+                    glassDepth = MirrorGlassDepth(input.texcoord, viewIndex);
+                    viewDepth = max(MirrorViewDepth(input.texcoord, rawDepth, viewIndex), glassDepth);
+                    if (_VFFroxelShared > 0.5)
+                    {
+                        // Along the ray through the glass: the sky has no usable position behind a tilted near plane.
+                        float3 eyeWS = GetCameraPositionWS();
+                        float3 glassWS = ComputeWorldSpacePosition(input.texcoord, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP);
+                        fogUV = ComputeNormalizedDeviceCoordinates(eyeWS + (glassWS - eyeWS) * (viewDepth / glassDepth), _VFFroxelViewProj);
+                        viewIndex = 0u;
+                    }
+                }
+                else if (_VFFroxelShared > 0.5)
                 {
 #if !UNITY_REVERSED_Z
                     rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
@@ -261,13 +279,8 @@ Shader "Hidden/VolumetricFog"
 
                 float4 fog;
                 UNITY_BRANCH
-                if (IsMirrorDepth())
+                if (mirror)
                 {
-#if !UNITY_REVERSED_Z
-                    rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
-#endif
-                    float glassDepth = MirrorGlassDepth(fogUV);
-                    viewDepth = max(MirrorViewDepth(fogUV, rawDepth), glassDepth);
                     fog = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
                     float4 before = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, glassDepth, viewIndex), 0.0);
                     fog = float4(max(fog.rgb - before.rgb, 0.0), fog.a) / max(before.a, 1e-3);

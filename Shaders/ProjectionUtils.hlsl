@@ -21,25 +21,25 @@ float LinearEyeDepthConsiderProjection(float rawDepth)
 }
 
 // One over the view depth as a linear function of device coordinates, for a mirror whose near plane is
-// tilted onto the glass. All zero for every other camera.
-float4 _VFMirrorDepth;
+// tilted onto the glass, for each eye. All zero for every other camera.
+float4 _VFMirrorDepth[2];
 
 bool IsMirrorDepth()
 {
-    return any(_VFMirrorDepth != 0.0);
+    return any(_VFMirrorDepth[0] != 0.0);
 }
 
 // View depth of a raw device depth in a mirror, at most the far plane (which the sky lies behind).
-float MirrorViewDepth(float2 uv, float deviceDepth)
+float MirrorViewDepth(float2 uv, float deviceDepth, uint eye)
 {
-    float rcpDepth = dot(_VFMirrorDepth, ComputeClipSpacePosition(uv, deviceDepth));
+    float rcpDepth = dot(_VFMirrorDepth[eye], ComputeClipSpacePosition(uv, deviceDepth));
     return rcp(max(rcpDepth, rcp(_ProjectionParams.z)));
 }
 
 // View depth of the glass. The fog up to there belongs to the camera looking at the mirror.
-float MirrorGlassDepth(float2 uv)
+float MirrorGlassDepth(float2 uv, uint eye)
 {
-    return MirrorViewDepth(uv, UNITY_NEAR_CLIP_VALUE);
+    return MirrorViewDepth(uv, UNITY_NEAR_CLIP_VALUE, eye);
 }
 
 float RawDepthFromLinearEyeDepth(float eyeDepth)

@@ -55,8 +55,8 @@ void CalculateRaymarchingParams(float2 uv, out float3 ro, out float3 rd, out flo
             rd = normalize(ComputeWorldSpacePosition(uv, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP) - ro);
             rdPhase = rd;
             fragElongation = 1.0 / max(dot(camFwd, rd), 1e-4);
-            offsetLength = MirrorViewDepth(uv, depth) * fragElongation;
-            iniOffsetToNearPlane = MirrorGlassDepth(uv) * fragElongation;
+            offsetLength = MirrorViewDepth(uv, depth, unity_StereoEyeIndex) * fragElongation;
+            iniOffsetToNearPlane = MirrorGlassDepth(uv, unity_StereoEyeIndex) * fragElongation;
         }
     }
     else

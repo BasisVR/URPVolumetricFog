@@ -32,7 +32,9 @@ bool IsMirrorDepth()
 // View depth of a raw device depth in a mirror, at most the far plane (which the sky lies behind).
 float MirrorViewDepth(float2 uv, float deviceDepth, uint eye)
 {
-    float rcpDepth = dot(_VFMirrorDepth[eye], ComputeClipSpacePosition(uv, deviceDepth));
+    // Weighted instead of indexed: with an index or a condition the D3D11 compiler fails on the stereo variants.
+    float4 toDepth = lerp(_VFMirrorDepth[0], _VFMirrorDepth[1], (float)eye);
+    float rcpDepth = dot(toDepth, ComputeClipSpacePosition(uv, deviceDepth));
     return rcp(max(rcpDepth, rcp(_ProjectionParams.z)));
 }
 

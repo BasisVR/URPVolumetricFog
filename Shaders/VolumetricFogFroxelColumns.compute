@@ -53,13 +53,26 @@ void ColumnDepth(uint3 id)
     uint2 start = cell * divisor;
     uint2 end = min(start + divisor, screen);
 
+    bool mirror = IsMirrorDepth();
     float maxDepth = 0.0;
     UNITY_LOOP
     for (uint y = start.y; y < end.y; ++y)
     {
         UNITY_LOOP
         for (uint x = start.x; x < end.x; ++x)
-            maxDepth = max(maxDepth, LinearEyeDepth(LoadSceneDepthRaw(uint2(x, y), viewIndex), _ZBufferParams));
+        {
+            float rawDepth = LoadSceneDepthRaw(uint2(x, y), viewIndex);
+            float viewDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
+            UNITY_BRANCH
+            if (mirror)
+            {
+#if !UNITY_REVERSED_Z
+                rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+#endif
+                viewDepth = MirrorViewDepth((float2(x, y) + 0.5) / float2(screen), rawDepth);
+            }
+            maxDepth = max(maxDepth, viewDepth);
+        }
     }
 
     _VFFroxelColumnDepth[id.xy] = maxDepth;

@@ -82,7 +82,9 @@ public sealed class VolumetricFogRendererFeature : ScriptableRendererFeature
 	{
 		VolumetricFogVolumeComponent fogVolume = ResolveFogVolume(renderingData.cameraData.camera);
 		TryEnqueueBakePass(renderer, renderingData.cameraData.cameraType, fogVolume);
-		bool isPostProcessEnabled = renderingData.postProcessingEnabled && renderingData.cameraData.postProcessEnabled;
+		// Mirrors render without the post stack, and the fog needs nothing from it.
+		bool isPostProcessEnabled = (renderingData.postProcessingEnabled && renderingData.cameraData.postProcessEnabled)
+			|| IsMirrorShowingWorld(renderingData.cameraData.camera);
 		bool shouldAddVolumetricFogRenderPass = isPostProcessEnabled
 			&& ShouldAddVolumetricFogRenderPass(renderingData.cameraData.cameraType, fogVolume);
 		
@@ -162,6 +164,16 @@ public sealed class VolumetricFogRendererFeature : ScriptableRendererFeature
 		bool areResourcesOk = ValidateResourcesForVolumetricFogRenderPass(false);
 
 		return isActive && isVolumeOk && isCameraOk && areResourcesOk;
+	}
+
+	/// <summary>
+	/// Gets whether the camera renders a mirror. A mirror that clears to nothing only shows what stands in
+	/// front of a transparent background, where fog would fill the gaps.
+	/// </summary>
+	private static bool IsMirrorShowingWorld(Camera camera)
+	{
+		return VolumetricFogRenderPass.IsMirror(camera)
+			&& !(camera.clearFlags == CameraClearFlags.SolidColor && camera.backgroundColor == Color.clear);
 	}
 
 	private static VolumetricFogVolumeComponent ResolveFogVolume(Camera camera)

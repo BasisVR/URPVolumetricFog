@@ -110,6 +110,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
         public Vector4 froxelLightFlags;
         public Vector4[] additionalLightMultipliers;
         public float froxelShared;
+        public Vector4 mirrorDepth;
     }
 
     /// <summary>
@@ -224,6 +225,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
     private static readonly int FroxelVolumeId = Shader.PropertyToID("_VFFroxelVolume");
     private static readonly int FroxelViewProjId = Shader.PropertyToID("_VFFroxelViewProj");
     private static readonly int FroxelSharedId = Shader.PropertyToID("_VFFroxelShared");
+    private static readonly int MirrorDepthId = Shader.PropertyToID("_VFMirrorDepth");
 
     private int downsampleDepthPassIndex;
     private int downsampleDepthFromExternalPassIndex;
@@ -251,6 +253,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
 
     private readonly Dictionary<(Camera camera, int view), VolumetricFogCameraHistory> histories = new Dictionary<(Camera camera, int view), VolumetricFogCameraHistory>();
     private readonly List<(Camera camera, int view)> deadHistoryKeys = new List<(Camera camera, int view)>();
+    private Vector4 mirrorDepth;
 
     // Per-camera volume and optional blue-noise texture, assigned by the renderer feature.
     public VolumetricFogVolumeComponent fogVolume;
@@ -349,7 +352,10 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
 
         bool perspective = !cameraData.camera.orthographic;
         int viewCount = cameraData.xr.enabled ? Mathf.Clamp(cameraData.xr.viewCount, 1, 2) : 1;
-        bool useTemporal = VolumetricFogQuality.TemporalReprojection && perspective;
+        bool mirror = perspective && viewCount == 1 && IsMirror(cameraData.camera);
+        mirrorDepth = mirror ? MirrorDepthParams(cameraData) : Vector4.zero;
+        // Mirrors skip frames, so their last picture is no history to blend with.
+        bool useTemporal = VolumetricFogQuality.TemporalReprojection && perspective && !mirror;
         bool useFroxels = VolumetricFogQuality.FroxelVolume && perspective && froxelComputeShader != null && froxelColumnComputeShader != null
             && froxelLightKernel >= 0 && froxelIntegrateKernel >= 0 && froxelColumnKernel >= 0 && volumetricFogFroxelApplyPassIndex >= 0 && SystemInfo.supportsComputeShaders;
         bool sharedStereo = useFroxels && VolumetricFogQuality.SharedStereoVolume && viewCount == 2;
@@ -362,7 +368,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
         {
             history = GetHistory(cameraData.camera, cameraData.xr.enabled ? cameraData.xr.multipassId : 0);
             historyRecent = history.lastFrame >= 0 && Time.frameCount - history.lastFrame <= 2;
-            UpdateCameraMatrices(history, cameraData, viewCount, sharedStereo);
+            UpdateCameraMatrices(history, cameraData, viewCount, sharedStereo, mirror);
         }
 
         if (useFroxels && parameters.additionalLightsEnabled)
@@ -401,7 +407,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
             // Reusing it here means this pass reads a texture a fraction of camera-depth's size instead of
             // gathering the full resolution buffer; everything downstream (the raymarch, the bilateral upsample)
             // reads the result exactly as before either way, so nothing else in this file changes.
-            ExternalDepthResult external = ExternalDepthProvider != null ? ExternalDepthProvider(cameraData.camera) : default;
+            ExternalDepthResult external = ExternalDepthProvider != null && mirrorDepth == Vector4.zero ? ExternalDepthProvider(cameraData.camera) : default;
             bool useExternalDepth = external.valid && external.depth.IsValid() && downsampleDepthFromExternalPassIndex >= 0;
 
             using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass(
@@ -440,6 +446,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
             passData.downsampledCameraDepthTarget = fogDepthTexture;
             passData.parameters = parameters;
             passData.compositeDirectly = compositeDirectly;
+            passData.mirrorDepth = mirrorDepth;
 
             if (compositeDirectly)
                 builder.SetRenderAttachment(resourceData.cameraColor, 0, AccessFlags.ReadWrite);
@@ -593,6 +600,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
                 passData.froxelGridSize = froxelGridSize;
                 passData.froxelApplyParams = froxelApplyParams;
                 passData.froxelDepthParams = froxelDepthParams;
+                passData.mirrorDepth = mirrorDepth;
 
                 builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
                 builder.UseTexture(columnDepth, AccessFlags.Write);
@@ -695,6 +703,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
             passData.froxelApplyParams = froxelApplyParams;
             passData.froxelViewProjection = history.viewProjection[0];
             passData.froxelShared = sharedStereo ? 1.0f : 0.0f;
+            passData.mirrorDepth = mirrorDepth;
 
             builder.SetRenderAttachment(resourceData.cameraColor, 0, AccessFlags.ReadWrite);
             builder.UseTexture(integrated);
@@ -954,7 +963,31 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
         deadHistoryKeys.Clear();
     }
 
-    private static void UpdateCameraMatrices(VolumetricFogCameraHistory history, UniversalCameraData cameraData, int viewCount, bool sharedStereo)
+    /// <summary>
+    /// Gets whether the camera renders the picture of a mirror.
+    /// </summary>
+    internal static bool IsMirror(Camera camera)
+    {
+        return camera != null && camera.TryGetComponent(out UniversalAdditionalCameraData data) && data.isMirrorReflectionCamera;
+    }
+
+    // A mirror tilts its near plane onto the glass, so _ZBufferParams does not describe its depth buffer.
+    // One over the view depth is still linear in device coordinates: these are its coefficients.
+    internal static Vector4 MirrorDepthParams(Matrix4x4 projection)
+    {
+        return GL.GetGPUProjectionMatrix(projection, true).inverse.GetRow(3);
+    }
+
+    private static Vector4 MirrorDepthParams(UniversalCameraData cameraData) => MirrorDepthParams(cameraData.GetProjectionMatrix(0));
+
+    // The tilt only touches the depth row. This puts the plain one back.
+    internal static Matrix4x4 WithoutTiltedNearPlane(Matrix4x4 projection, float near, float far)
+    {
+        projection.SetRow(2, new Vector4(0.0f, 0.0f, -(far + near) / (far - near), -2.0f * far * near / (far - near)));
+        return projection;
+    }
+
+    private static void UpdateCameraMatrices(VolumetricFogCameraHistory history, UniversalCameraData cameraData, int viewCount, bool sharedStereo, bool mirror)
     {
         Matrix4x4 sharedViewProjection = Matrix4x4.identity;
         Vector4 sharedPosition = Vector4.zero;
@@ -967,7 +1000,12 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
             history.previousViewProjection[i] = history.viewProjection[i];
 
             Matrix4x4 view = cameraData.GetViewMatrix(viewIndex);
-            Matrix4x4 projection = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(viewIndex), true);
+            Matrix4x4 cameraProjection = cameraData.GetProjectionMatrix(viewIndex);
+            if (mirror)
+            {
+                cameraProjection = WithoutTiltedNearPlane(cameraProjection, cameraData.camera.nearClipPlane, cameraData.camera.farClipPlane);
+            }
+            Matrix4x4 projection = GL.GetGPUProjectionMatrix(cameraProjection, true);
             Matrix4x4 eyeViewProjection = projection * view;
             history.eyeViewProjection[i] = eyeViewProjection;
 
@@ -1031,6 +1069,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
                 material.SetTexture(DownsampledCameraDepthTextureId, passData.downsampledCameraDepthTarget);
                 SetRenderPassBlend(material, passData.compositeDirectly);
                 ApplyParameters(material, passData.parameters);
+                material.SetVector(MirrorDepthId, passData.mirrorDepth);
                 break;
             case PassStage.VolumetricFogTemporal:
                 material.SetTexture(DownsampledCameraDepthTextureId, passData.downsampledCameraDepthTarget);
@@ -1046,6 +1085,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
                 material.SetVector(FroxelApplyParamsId, passData.froxelApplyParams);
                 material.SetMatrix(FroxelViewProjId, passData.froxelViewProjection);
                 material.SetFloat(FroxelSharedId, passData.froxelShared);
+                material.SetVector(MirrorDepthId, passData.mirrorDepth);
                 break;
         }
 
@@ -1060,6 +1100,7 @@ public sealed class VolumetricFogRenderPass : ScriptableRenderPass
 
         ApplyFroxelGridParameters(cmd, computeShader, data);
         cmd.SetComputeVectorParam(computeShader, FroxelDepthParamsId, data.froxelDepthParams);
+        cmd.SetComputeVectorParam(computeShader, MirrorDepthId, data.mirrorDepth);
         cmd.SetComputeTextureParam(computeShader, kernelIndex, data.depthArray ? FroxelSceneDepthArrayId : FroxelSceneDepthId, data.sceneDepth);
         cmd.SetComputeTextureParam(computeShader, kernelIndex, FroxelColumnDepthId, data.froxelColumnDepth);
 

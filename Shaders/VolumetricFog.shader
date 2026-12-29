@@ -228,6 +228,7 @@ Shader "Hidden/VolumetricFog"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/GlobalSamplers.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "./VolumetricFogFroxel.hlsl"
+            #include "./ProjectionUtils.hlsl"
 
             #pragma vertex Vert
             #pragma fragment Frag
@@ -258,7 +259,23 @@ Shader "Hidden/VolumetricFog"
                     viewIndex = 0u;
                 }
 
-                float4 fog = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
+                float4 fog;
+                UNITY_BRANCH
+                if (IsMirrorDepth())
+                {
+#if !UNITY_REVERSED_Z
+                    rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+#endif
+                    float glassDepth = MirrorGlassDepth(fogUV);
+                    viewDepth = max(MirrorViewDepth(fogUV, rawDepth), glassDepth);
+                    fog = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
+                    float4 before = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, glassDepth, viewIndex), 0.0);
+                    fog = float4(max(fog.rgb - before.rgb, 0.0), fog.a) / max(before.a, 1e-3);
+                }
+                else
+                {
+                    fog = SAMPLE_TEXTURE3D_LOD(_VFFroxelVolume, sampler_LinearClamp, FroxelIntegratedUVW(fogUV, viewDepth, viewIndex), 0.0);
+                }
                 bool ok = IsFinite(fog.r) && IsFinite(fog.g) && IsFinite(fog.b) && IsFinite(fog.a);
                 return ok ? float4(clamp(fog.rgb, 0.0, 65504.0), saturate(fog.a)) : float4(0.0, 0.0, 0.0, 1.0);
             }
